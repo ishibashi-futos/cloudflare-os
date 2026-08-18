@@ -41,10 +41,10 @@ vi.mock('@cloudflare/kumo', () => {
     Dialog,
     Select,
     Collapsible,
-    Button: ({ children, variant, loading, ...props }: {
-      variant?: string, loading?: boolean,
+    Button: ({ children, variant, loading, icon, ...props }: {
+      variant?: string, loading?: boolean, icon?: ReactNode,
     } & ComponentProps<'button'>) => (
-      <button type="button" {...props}>{children}</button>
+      <button type="button" {...props}>{icon}{children}</button>
     ),
     Input: ({ label, description, error, variant, ...props }: {
       label?: string, description?: string, error?: string, variant?: string,
@@ -59,9 +59,18 @@ vi.mock('@cloudflare/kumo', () => {
         {...props}
       />
     ),
+    Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
     useKumoToastManager: () => ({ add: vi.fn<(toast: unknown) => void>() }),
   }
 })
+
+vi.mock('./components/WorkshopControls', () => ({
+  WorkshopIconButton: ({ children, danger, ...props }: {
+    danger?: boolean,
+  } & ComponentProps<'button'>) => (
+    <button type="button" {...props}>{children}</button>
+  ),
+}))
 
 import AddModelModal from './AddModelModal'
 
@@ -109,6 +118,11 @@ describe('AddModelModal custom headers', () => {
 
   function buttonByText(text: string): HTMLButtonElement {
     return [...container!.querySelectorAll('button')].find(b => b.textContent === text)!
+  }
+
+  function removeButton(index: number): HTMLButtonElement {
+    return container!.querySelector<HTMLButtonElement>(
+        `button[aria-label="Remove header ${index + 1}"]`)!
   }
 
   // React tracks the input's value on the DOM node, so a plain assignment is ignored; go through
@@ -212,8 +226,7 @@ describe('AddModelModal custom headers', () => {
     await addHeaderRow('X-Keep', 'yes', 0)
     await addHeaderRow('X-Drop', 'no', 1)
     await act(async () => {
-      [...container!.querySelectorAll('button')]
-          .filter(b => b.textContent === 'Remove')[1].click()
+      removeButton(1).click()
       await Promise.resolve()
     })
     await submit()

@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react'
-import { Dialog, Button, Input, Select, SensitiveInput, Collapsible, useKumoToastManager } from '@cloudflare/kumo'
+import { Dialog, Button, Input, Select, SensitiveInput, Collapsible, Tooltip, useKumoToastManager } from '@cloudflare/kumo'
+import { Plus, Trash } from '@phosphor-icons/react'
+import { WorkshopIconButton } from './components/WorkshopControls'
 import { AiChatAuthorInfo, AiModelConfig, AiModelProvider, AiGatewayInfo, SUGGESTED_MODELS, validateModelHeaders } from '@gadgets/workshop-shared/api'
 import { RpcStub } from 'capnweb'
 import { AuthenticatedApi } from '@gadgets/workshop-shared/api'
@@ -425,7 +427,7 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
                     </div>
 
                     {headerRows.map((row, index) => (
-                      <div key={index} className="flex items-end gap-2">
+                      <div key={index} className="flex items-center gap-2">
                         <Input
                           className="flex-1"
                           aria-label={`Header ${index + 1} name`}
@@ -440,15 +442,19 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
                           value={row.value}
                           onValueChange={(v) => setHeaderRow(index, { value: v })}
                         />
-                        <Button
-                          variant="secondary"
-                          onClick={() => {
-                            setHeaderRows(prev => prev.filter((_, i) => i !== index))
-                            setErrors(prev => ({ ...prev, headers: '' }))
-                          }}
-                        >
-                          Remove
-                        </Button>
+                        <Tooltip content="Remove this header" asChild>
+                          <WorkshopIconButton
+                            danger
+                            className="!text-kumo-danger"
+                            aria-label={`Remove header ${index + 1}`}
+                            onClick={() => {
+                              setHeaderRows(prev => prev.filter((_, i) => i !== index))
+                              setErrors(prev => ({ ...prev, headers: '' }))
+                            }}
+                          >
+                            <Trash size={14} />
+                          </WorkshopIconButton>
+                        </Tooltip>
                       </div>
                     ))}
 
@@ -458,6 +464,7 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
 
                     <Button
                       variant="secondary"
+                      icon={<Plus size={14} weight="bold" />}
                       onClick={() => setHeaderRows(prev => [...prev, { name: '', value: '' }])}
                     >
                       Add header
