@@ -487,11 +487,24 @@ function getModelViaGateway(
 
 // Direct provider access using the credentials in the model config itself (no AI Gateway).
 function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelHandle {
+  const args = directHandleArgs(config);
+  return makeHandle({
+    ...args,
+    // The config's own headers go on last, so a header the user configured beats the default this
+    // path chose for the same name -- including the `Authorization: null` that suppresses SDK auth
+    // for a keyless Ollama-slot endpoint, which is how a proxied endpoint supplies its own scheme.
+    ...(config.headers && { headers: { ...args.headers, ...config.headers } }),
+    sessionAffinity,
+  });
+}
+
+// The provider-specific half of getModelDirect: the model descriptor plus the auth this path owns.
+function directHandleArgs(config: AiModelConfig): Omit<HandleArgs, "sessionAffinity"> {
   const catalog = catalogModel(config.provider, config.model);
   const window = modelTokenWindow(config, catalog);
   switch (config.provider) {
     case "anthropic":
-      return makeHandle({
+      return {
         model: {
           id: config.model,
           name: catalog?.name ?? config.model,
@@ -507,8 +520,7 @@ function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelH
           compat: catalog?.compat,
         },
         apiKey: config.apiToken,
-        sessionAffinity,
-      });
+      };
     case "cloudflare": {
       // Workers AI is fetch-only (no Workers-binding transport), so outside AI Gateway mode it's
       // BYOK like every other provider: the user's own account ID and API token come from the
@@ -518,7 +530,7 @@ function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelH
             "This Workers AI model has no Cloudflare credentials. Re-add it with your " +
             "Cloudflare account ID and an API token that permits Workers AI.");
       }
-      return makeHandle({
+      return {
         model: {
           id: config.model,
           name: catalog?.name ?? config.model,
@@ -532,11 +544,10 @@ function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelH
           compat: workersAiCompat(catalog),
         },
         apiKey: config.apiToken,
-        sessionAffinity,
-      });
+      };
     }
     case "google":
-      return makeHandle({
+      return {
         model: {
           id: config.model,
           name: catalog?.name ?? config.model,
@@ -550,8 +561,7 @@ function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelH
           thinkingLevelMap: catalog?.thinkingLevelMap,
         },
         apiKey: config.apiToken,
-        sessionAffinity,
-      });
+      };
     case "ollama":
       // `apiUrl` is the Ollama server base; its OpenAI-compat endpoint lives under /v1. Accept
       // (and strip) a trailing `/api` or `/v1` path: configs saved before the pi migration store
@@ -561,7 +571,7 @@ function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelH
       // local proxy may reject an unexpected bearer token): the OpenAI SDK requires *some* key,
       // so give it a placeholder while a null default header deletes the Authorization header
       // the SDK derives from it.
-      return makeHandle({
+      return {
         model: {
           id: config.model,
           name: config.model,
@@ -600,10 +610,9 @@ function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelH
         ...(config.apiToken === ""
             ? { apiKey: "unused", headers: { Authorization: null } }
             : { apiKey: config.apiToken }),
-        sessionAffinity,
-      });
+      };
     case "openai":
-      return makeHandle({
+      return {
         model: {
           id: config.model,
           name: catalog?.name ?? config.model,
@@ -618,8 +627,7 @@ function getModelDirect(config: AiModelConfig, sessionAffinity?: string): ModelH
           compat: catalog?.compat,
         },
         apiKey: config.apiToken,
-        sessionAffinity,
-      });
+      };
     default:
       config.provider satisfies never;
       throw new Error(`Unknown provider "${config.provider}".`);
