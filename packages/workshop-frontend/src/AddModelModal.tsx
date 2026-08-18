@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react'
 import { Dialog, Button, Input, Select, SensitiveInput, Collapsible, useKumoToastManager } from '@cloudflare/kumo'
-import { AiChatAuthorInfo, AiModelConfig, AiModelProvider, AiGatewayInfo, SUGGESTED_MODELS } from '@gadgets/workshop-shared/api'
+import { AiChatAuthorInfo, AiModelConfig, AiModelProvider, AiGatewayInfo, SUGGESTED_MODELS, validateModelHeaders } from '@gadgets/workshop-shared/api'
 import { RpcStub } from 'capnweb'
 import { AuthenticatedApi } from '@gadgets/workshop-shared/api'
 
@@ -36,6 +36,29 @@ const API_TOKEN_PLACEHOLDERS: Record<AiModelProvider, string> = {
 // Example used in the custom-model placeholders for providers that have no suggested models
 // (currently Ollama, which serves whatever the user has pulled locally).
 const FALLBACK_EXAMPLE_MODEL = { modelId: 'gemma4:31b', name: 'Gemma 4 31B' }
+
+// One row of the custom-headers editor. Kept as an ordered list rather than an object so that a
+// half-typed row -- a name with no value yet, or two rows that momentarily share a name -- doesn't
+// collapse or reorder while the user types. Converted to AiModelConfig.headers on submit.
+type HeaderRow = { name: string, value: string }
+
+// The rows that will actually be sent, as AiModelConfig.headers. Rows left entirely blank are
+// dropped; anything else is handed to validateModelHeaders(), which reports a blank name or a
+// name that differs from another only in case. Two rows spelling a name identically would
+// silently collapse into one object key, so this rejects them itself, in the same words.
+function collectHeaders(rows: HeaderRow[]): Record<string, string> {
+  const headers: Record<string, string> = {}
+  for (const row of rows) {
+    const name = row.name.trim()
+    if (!name && !row.value) continue
+    if (Object.hasOwn(headers, name)) {
+      throw new Error(`Duplicate header "${name}": header names are case-insensitive.`)
+    }
+    headers[name] = row.value
+  }
+  validateModelHeaders(headers)
+  return headers
+}
 
 // Pick an example model to show in the custom-model placeholders for the given provider.
 function exampleModel(provider: AiModelProvider): { modelId: string, name: string } {
@@ -102,6 +125,7 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
   const [apiToken, setApiToken] = useState('')
   const [accountId, setAccountId] = useState('')
   const [apiUrl, setApiUrl] = useState('')
+  const [headerRows, setHeaderRows] = useState<HeaderRow[]>([])
 
   // Validation errors
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -124,6 +148,7 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
       setApiToken('')
       setAccountId('')
       setApiUrl('')
+      setHeaderRows([])
       setErrors({})
       setAdvancedOpen(false)
     }
@@ -145,6 +170,12 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
     setApiToken('')
     setAccountId('')
     setApiUrl(sel.provider === 'ollama' ? 'http://localhost:11434' : '')
+    setHeaderRows([])
+  }
+
+  const setHeaderRow = (index: number, row: Partial<HeaderRow>) => {
+    setHeaderRows(prev => prev.map((r, i) => i === index ? { ...r, ...row } : r))
+    setErrors(prev => ({ ...prev, headers: '' }))
   }
 
   const validate = (): boolean => {
@@ -175,6 +206,15 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
       newErrors.apiUrl = 'Please enter the Ollama API URL'
     }
 
+    // Same rules the backend enforces on arrival, run here so the user sees which header is wrong.
+    if (showCredentials) {
+      try {
+        collectHeaders(headerRows)
+      } catch (error: any) {
+        newErrors.headers = error?.message ?? 'Invalid custom headers'
+      }
+    }
+
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
   }
@@ -194,12 +234,16 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
         name: finalDisplayName,
       }
 
+      // validate() already accepted these rows, so this cannot throw.
+      const headers = collectHeaders(headerRows)
+
       const config: AiModelConfig = {
         provider: selection!.provider,
         model: finalModelId,
         apiToken: gatewayMode ? '' : apiToken.trim(),
         ...(!gatewayMode && accountId.trim() && { accountId: accountId.trim() }),
         ...(!gatewayMode && apiUrl.trim() && { apiUrl: apiUrl.trim() }),
+        ...(!gatewayMode && Object.keys(headers).length > 0 && { headers }),
       }
 
       await authenticatedApi.addModel(profile, config)
@@ -339,21 +383,75 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
             />
           )}
 
-          {/* Advanced Settings for non-Ollama, non-Cloudflare providers */}
-          {showCredentials && selection && !isOllama && !isCloudflare && (
+          {/* Advanced Settings. Custom headers apply to every provider; the API URL override does
+              not, since Ollama has its own always-visible field and Workers AI is reached at an
+              account-scoped endpoint derived from the account ID. */}
+          {showCredentials && selection && (
             <Collapsible.Root
               open={advancedOpen}
               onOpenChange={setAdvancedOpen}
             >
               <Collapsible.DefaultTrigger>Advanced Settings</Collapsible.DefaultTrigger>
               <Collapsible.DefaultPanel>
-                <Input
-                  label="API URL"
-                  placeholder="https://..."
-                  description="Override the default API endpoint (useful for proxies like Cloudflare AI Gateway)"
-                  value={apiUrl}
-                  onChange={(e) => setApiUrl(e.target.value)}
-                />
+                <div className="space-y-4">
+                  {!isOllama && !isCloudflare && (
+                    <Input
+                      label="API URL"
+                      placeholder="https://..."
+                      description="Override the default API endpoint (useful for proxies like Cloudflare AI Gateway)"
+                      value={apiUrl}
+                      onChange={(e) => setApiUrl(e.target.value)}
+                    />
+                  )}
+
+                  <div className="space-y-2">
+                    <div className="text-sm font-medium">Custom Headers</div>
+                    <div className="text-xs text-kumo-subtle">
+                      Extra HTTP headers sent on every request to this provider, for endpoints that
+                      require their own. A header named here overrides the one the provider client
+                      would otherwise send.
+                    </div>
+
+                    {headerRows.map((row, index) => (
+                      <div key={index} className="flex items-end gap-2">
+                        <Input
+                          className="flex-1"
+                          aria-label={`Header ${index + 1} name`}
+                          placeholder="Header-Name"
+                          value={row.name}
+                          onChange={(e) => setHeaderRow(index, { name: e.target.value })}
+                        />
+                        <SensitiveInput
+                          className="flex-1"
+                          aria-label={`Header ${index + 1} value`}
+                          placeholder="Value"
+                          value={row.value}
+                          onValueChange={(v) => setHeaderRow(index, { value: v })}
+                        />
+                        <Button
+                          variant="secondary"
+                          onClick={() => {
+                            setHeaderRows(prev => prev.filter((_, i) => i !== index))
+                            setErrors(prev => ({ ...prev, headers: '' }))
+                          }}
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    ))}
+
+                    {errors.headers && (
+                      <div className="text-xs text-kumo-danger">{errors.headers}</div>
+                    )}
+
+                    <Button
+                      variant="secondary"
+                      onClick={() => setHeaderRows(prev => [...prev, { name: '', value: '' }])}
+                    >
+                      Add header
+                    </Button>
+                  </div>
+                </div>
               </Collapsible.DefaultPanel>
             </Collapsible.Root>
           )}

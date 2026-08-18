@@ -148,6 +148,20 @@ describe("getModel AI Gateway routing", () => {
         "when CF_AI_GATEWAY is set.");
   });
 
+  it("ignores the config's custom headers in AI Gateway mode", async () => {
+    // Gateway mode owns the request's auth; the config's own credentials -- headers included --
+    // describe direct access and must not leak into a gateway-routed request.
+    const handle = getModel(env(), {
+      ...ANTHROPIC_CONFIG,
+      headers: { Authorization: "Custom would-break-the-gateway", "X-Tenant": "acme" },
+    }, INITIATOR);
+
+    const request = await captureRequest(handle);
+    expect(request.headers.get("x-tenant")).toBeNull();
+    expect(request.headers.get("authorization")).toBeNull();
+    expect(request.headers.get("cf-aig-authorization")).toBe("Bearer gateway-token");
+  }, 15000);
+
   it("rejects conflicting Workers AI routing configuration", () => {
     expect(() => getModel(env({
       CF_AI_GATEWAY_WAI: "workers-ai-gateway",
@@ -350,6 +364,52 @@ describe("getModel direct routing (no gateway)", () => {
 
     const request = await captureRequest(handle);
     expect(request.headers.get("authorization")).toBe("Bearer ollama-token");
+  }, 15000);
+
+  it("sends the config's custom headers to the provider", async () => {
+    const handle = getModel(env({ CF_AI_GATEWAY: undefined }), {
+      provider: "anthropic",
+      model: "claude-sonnet-4-5",
+      apiToken: "direct-api-token",
+      headers: { "X-Tenant": "acme", "X-Trace-Id": "abc123" },
+    }, INITIATOR);
+
+    const request = await captureRequest(handle);
+    expect(request.headers.get("x-tenant")).toBe("acme");
+    expect(request.headers.get("x-trace-id")).toBe("abc123");
+    // The provider's own auth still applies: custom headers add to it, they don't replace it.
+    expect(request.headers.get("x-api-key")).toBe("direct-api-token");
+  }, 15000);
+
+  it("lets a custom header override the auth header the provider client would send", async () => {
+    // The point of the feature: a private endpoint that authenticates with its own scheme. The
+    // custom header is merged after the SDK's own, so it wins.
+    const handle = getModel(env({ CF_AI_GATEWAY: undefined }), {
+      provider: "openai",
+      model: "gpt-4o",
+      apiToken: "unused-by-this-endpoint",
+      apiUrl: "http://my-proxy:8080/v1",
+      headers: { Authorization: "Custom proxy-secret" },
+    }, INITIATOR);
+
+    const request = await captureRequest(handle);
+    expect(request.headers.get("authorization")).toBe("Custom proxy-secret");
+  }, 15000);
+
+  it("lets a custom header restore auth the keyless Ollama path suppresses", async () => {
+    // A keyless Ollama-slot config sends `Authorization: null` to strip the SDK's bearer token;
+    // a configured Authorization header has to survive that.
+    const handle = getModel(env({ CF_AI_GATEWAY: undefined }), {
+      provider: "ollama",
+      model: "qwen3:8b",
+      apiToken: "",
+      apiUrl: "http://my-endpoint:1234",
+      headers: { Authorization: "Bearer proxy-secret", "X-Tenant": "acme" },
+    }, INITIATOR);
+
+    const request = await captureRequest(handle);
+    expect(request.headers.get("authorization")).toBe("Bearer proxy-secret");
+    expect(request.headers.get("x-tenant")).toBe("acme");
   }, 15000);
 
   it("strips a legacy /api (or /v1) suffix from an Ollama base URL", () => {

@@ -1163,7 +1163,55 @@ export type AiModelConfig = {
    * alternative provider that provides a compatible API.
    */
   apiUrl?: string;
+
+  /**
+   * Extra HTTP headers to send on every request to this provider, for endpoints that require
+   * their own -- a private inference gateway keyed on a tenant header, say, or a proxy that
+   * authenticates with something other than the provider's own scheme. Merged over the headers
+   * the provider SDK would send, so a name given here wins (`content-type` excepted: the SDKs
+   * re-apply it after ours). Validated by validateModelHeaders().
+   *
+   * Like `apiToken` and `apiUrl`, these describe direct provider access and are ignored when the
+   * deployment routes inference through an AI Gateway, which owns its own auth.
+   */
+  headers?: Record<string, string>;
 };
+
+// An HTTP field name: one or more RFC 9110 `tchar`s.
+const HTTP_FIELD_NAME_REGEX = /^[-!#$%&'*+.^_`|~0-9A-Za-z]+$/;
+
+// An HTTP field value: visible ASCII plus space, tab, and the obs-text range. Excludes CR, LF and
+// NUL, which a value must never carry -- they are what turns one header into two.
+const HTTP_FIELD_VALUE_REGEX = /^[\t\x20-\x7e\x80-\xff]*$/;
+
+/**
+ * Validates the custom headers of an AiModelConfig (see `AiModelConfig.headers`), so a header that
+ * could not be sent is rejected when the model is configured rather than failing every inference
+ * request afterwards. Throws with a message naming the offending header.
+ *
+ * Names must be HTTP field names and values must carry no control characters. Because field names
+ * are case-insensitive while object keys are not, two spellings of one name are a duplicate rather
+ * than two headers, and are rejected as such.
+ */
+export function validateModelHeaders(headers: Record<string, string>): void {
+  let seen = new Set<string>();
+  for (let [name, value] of Object.entries(headers)) {
+    if (!HTTP_FIELD_NAME_REGEX.test(name)) {
+      throw new Error(
+          `Invalid header name ${JSON.stringify(name)}: header names may contain only letters, ` +
+          "digits, and the characters !#$%&'*+-.^_`|~");
+    }
+    if (!HTTP_FIELD_VALUE_REGEX.test(value)) {
+      throw new Error(
+          `Invalid value for header "${name}": header values may not contain control characters.`);
+    }
+    let lowerName = name.toLowerCase();
+    if (seen.has(lowerName)) {
+      throw new Error(`Duplicate header "${name}": header names are case-insensitive.`);
+    }
+    seen.add(lowerName);
+  }
+}
 
 /**
  * Workers AI adds the response cap to the prompt and rejects a request whose total exceeds the
