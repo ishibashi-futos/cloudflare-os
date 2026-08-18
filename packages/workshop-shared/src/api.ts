@@ -1205,6 +1205,13 @@ export function validateModelHeaders(headers: Record<string, string>): void {
       throw new Error(
           `Invalid value for header "${name}": header values may not contain control characters.`);
     }
+    if (name === "__proto__") {
+      // Assigning it to a plain object sets the prototype instead of adding a property, so this
+      // one name would be dropped on the way to the provider rather than sent. Reject it rather
+      // than promise a header that never arrives.
+      throw new Error(
+          `Invalid header name "${name}": this name collides with a built-in object property.`);
+    }
     let lowerName = name.toLowerCase();
     if (seen.has(lowerName)) {
       throw new Error(`Duplicate header "${name}": header names are case-insensitive.`);

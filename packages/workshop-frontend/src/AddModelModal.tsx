@@ -42,21 +42,38 @@ const FALLBACK_EXAMPLE_MODEL = { modelId: 'gemma4:31b', name: 'Gemma 4 31B' }
 // collapse or reorder while the user types. Converted to AiModelConfig.headers on submit.
 type HeaderRow = { name: string, value: string }
 
-// The rows that will actually be sent, as AiModelConfig.headers. Rows left entirely blank are
-// dropped; anything else is handed to validateModelHeaders(), which reports a blank name or a
-// name that differs from another only in case. Two rows spelling a name identically would
-// silently collapse into one object key, so this rejects them itself, in the same words.
-function collectHeaders(rows: HeaderRow[]): Record<string, string> {
+/**
+ * Returns a human-readable complaint about the header rows, or null if they're acceptable. A row
+ * left entirely blank is not a header at all and is ignored. Rows are checked one at a time so
+ * that two rows naming the same header are reported rather than quietly collapsing into one.
+ */
+function validateHeaderRows(rows: HeaderRow[]): string | null {
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const name = row.name.trim()
+    if (!name && !row.value) continue
+    try {
+      validateModelHeaders({ [name]: row.value })
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err)
+    }
+    const lowerName = name.toLowerCase()
+    if (seen.has(lowerName)) {
+      return `Two custom headers are both named "${name}".`
+    }
+    seen.add(lowerName)
+  }
+  return null
+}
+
+/** Converts the rows into the AiModelConfig.headers map. Assumes validateHeaderRows() passed. */
+function headersFromRows(rows: HeaderRow[]): Record<string, string> {
   const headers: Record<string, string> = {}
   for (const row of rows) {
     const name = row.name.trim()
     if (!name && !row.value) continue
-    if (Object.hasOwn(headers, name)) {
-      throw new Error(`Duplicate header "${name}": header names are case-insensitive.`)
-    }
     headers[name] = row.value
   }
-  validateModelHeaders(headers)
   return headers
 }
 
@@ -206,14 +223,10 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
       newErrors.apiUrl = 'Please enter the Ollama API URL'
     }
 
-    // Same rules the backend enforces on arrival, run here so the user sees which header is wrong.
-    if (showCredentials) {
-      try {
-        collectHeaders(headerRows)
-      } catch (error: any) {
-        newErrors.headers = error?.message ?? 'Invalid custom headers'
-      }
-    }
+    // The same rules the backend enforces on arrival, run here so the user sees which header is
+    // wrong before submitting.
+    const headerError = showCredentials ? validateHeaderRows(headerRows) : null
+    if (headerError) newErrors.headers = headerError
 
     setErrors(newErrors)
     return Object.keys(newErrors).length === 0
@@ -234,8 +247,7 @@ export default function AddModelModal({ visible, onCancel, onSuccess, authentica
         name: finalDisplayName,
       }
 
-      // validate() already accepted these rows, so this cannot throw.
-      const headers = collectHeaders(headerRows)
+      const headers = headersFromRows(headerRows)
 
       const config: AiModelConfig = {
         provider: selection!.provider,

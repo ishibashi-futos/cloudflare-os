@@ -29,6 +29,13 @@ describe("validateModelHeaders", () => {
     }
   });
 
+  it("rejects a name that would not survive the trip to the provider", () => {
+    // Assigning "__proto__" to a plain object sets the prototype rather than adding a property,
+    // so a header by that name would be dropped rather than sent.
+    expect(() => validateModelHeaders({ ["__proto__"]: "v" }))
+        .toThrow("collides with a built-in object property");
+  });
+
   it("rejects two spellings of one name", () => {
     // Field names are case-insensitive, so these are one header configured twice, not two.
     expect(() => validateModelHeaders({ "X-Tenant": "a", "x-tenant": "b" }))
